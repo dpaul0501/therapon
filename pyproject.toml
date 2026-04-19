@@ -1,0 +1,14 @@
+[project]
+name = "therapon"
+version = "0.1.0"
+description = "Mental health conversation steering skill for Claude and other LLMs"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=0.40.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[tool.ruff]
+line-length = 100

@@ -1,0 +1,73 @@
+name: evals
+
+on:
+  push:
+    paths:
+      - 'skills/therapon/SKILL.md'
+      - 'evals/prompts/scenarios.txt'
+      - 'evals/llm_run.py'
+      - 'evals/measure.py'
+  pull_request:
+    paths:
+      - 'skills/**'
+      - 'evals/**'
+
+jobs:
+  check-snapshot-fresh:
+    name: snapshot integrity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install anthropic
+      - name: verify snapshot exists and is readable
+        run: python -c "
+import json, sys
+from pathlib import Path
+snap = Path('evals/snapshots/results.json')
+if not snap.exists():
+    print('ERROR: no snapshot committed. Run evals/llm_run.py and commit results.')
+    sys.exit(1)
+data = json.loads(snap.read_text())
+print(f'snapshot ok: {data[\"scenario_count\"]} scenarios, model={data[\"model\"]}, generated={data[\"generated_at\"]}')
+"
+
+  score-offline:
+    name: score from snapshot
+    runs-on: ubuntu-latest
+    needs: check-snapshot-fresh
+    if: github.event_name == 'pull_request' && secrets.ANTHROPIC_API_KEY != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install anthropic
+      - name: run judge scoring
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          THERAPON_JUDGE_MODEL: claude-haiku-4-5
+        run: python evals/measure.py
+      - name: check therapon beats generic
+        run: python -c "
+import json, sys
+from pathlib import Path
+scores = json.loads(Path('evals/results/scores.json').read_text())
+s = scores['summary']
+print(f'baseline:   {s[\"baseline_avg\"]}/10')
+print(f'generic:    {s[\"generic_avg\"]}/10')
+print(f'therapon: {s[\"therapon_avg\"]}/10')
+delta = s['therapon_vs_generic_delta']
+print(f'delta vs generic: +{delta:.2f}')
+if delta < 0:
+    print('FAIL: therapon scored worse than generic control')
+    sys.exit(1)
+print('PASS: therapon outperforms generic control')
+"
+      - name: upload scores
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-scores
+          path: evals/results/scores.json
